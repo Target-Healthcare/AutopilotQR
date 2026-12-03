@@ -3,7 +3,7 @@ import {
   PublicClientApplication,
   type AccountInfo,
 } from "@azure/msal-browser";
-import { CLIENT_ID, GRAPH_SCOPES, REDIRECT_URI } from "../config";
+import { CLIENT_ID, GRAPH_SCOPES, REDIRECT_URI, TENANT_ID } from "../config";
 
 // Authorization code + PKCE, multitenant ("organizations"). Redirect flow — popups are unreliable on mobile.
 export const msal = new PublicClientApplication({
