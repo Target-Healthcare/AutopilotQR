@@ -15,3 +15,5 @@ export const GRAPH_BASE = "https://graph.microsoft.com/beta";
 export const APDP_TEMPLATE_ID = "70d256b3-6120-4f88-9e00-0972ec64fc83_1";
 
 export const isConfigured = (): boolean => /^[0-9a-f-]{36}$/i.test(CLIENT_ID) && !/^0{8}-/.test(CLIENT_ID);
+
+export const TENANT_ID: string = import.meta.env.VITE_TENANT_ID || "organizations";

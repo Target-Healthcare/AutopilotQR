@@ -9,7 +9,7 @@ import { CLIENT_ID, GRAPH_SCOPES, REDIRECT_URI } from "../config";
 export const msal = new PublicClientApplication({
   auth: {
     clientId: CLIENT_ID,
-    authority: "https://login.microsoftonline.com/organizations",
+    authority: `https://login.microsoftonline.com/${TENANT_ID}`,
     redirectUri: REDIRECT_URI,
     postLogoutRedirectUri: REDIRECT_URI,
   },
