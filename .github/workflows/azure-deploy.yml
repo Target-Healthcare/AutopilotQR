@@ -1,4 +1,106 @@
-name: azure-deploy.yml
+name: Build and deploy to Azure
+
+# Builds on any manual run; deploys only from release tags (v*-th.*).
 on:
+  push:
+    tags: ["v*-th.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: azure-deploy
+  cancel-in-progress: false
 
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm run typecheck
+      - run: npm test
+
+      - run: npm run build
+        env:
+          VITE_CLIENT_ID: ${{ vars.VITE_CLIENT_ID }}
+          VITE_TENANT_ID: ${{ vars.VITE_TENANT_ID }}
+
+      - name: Verify build configuration
+        env:
+          VITE_CLIENT_ID: ${{ vars.VITE_CLIENT_ID }}
+          VITE_TENANT_ID: ${{ vars.VITE_TENANT_ID }}
+        run: |
+          grep -rq "$VITE_CLIENT_ID" dist/assets || { echo "Client ID missing from build"; exit 1; }
+          grep -rq "$VITE_TENANT_ID" dist/assets || { echo "Tenant ID missing from build"; exit 1; }
+          if grep -rq "microsoftonline.com/organizations" dist/assets; then
+            echo "Multitenant authority found in build"; exit 1
+          fi
+
+      - name: Package
+        run: cd dist && zip -r "../autopilotqr-${GITHUB_REF_NAME}.zip" .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autopilotqr-build
+          path: autopilotqr-${{ github.ref_name }}.zip
+          retention-days: 90
+
+  deploy:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    environment:
+      name: prod
+      url: https://autopilotqr.targethealthcare.app
+    permissions:
+      id-token: write   # OIDC sign-in to Azure
+      contents: write   # attach the zip to a GitHub Release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: autopilotqr-build
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Deploys through the public SCM site (Entra-authenticated; basic auth is disabled).
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          package: autopilotqr-${{ github.ref_name }}.zip
+
+      # The main site is private (private endpoint only), so from a public
+      # runner it must return 403. Anything else means the restriction is broken.
+      - name: Verify public access to main site is blocked
+        run: |
+          sleep 30
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            "https://${{ vars.AZURE_WEBAPP_NAME }}.azurewebsites.net/")
+          echo "Public main site returned HTTP $CODE"
+          if [ "$CODE" != "403" ]; then
+            echo "Expected 403 - check access restrictions"; exit 1
+          fi
+
+      - name: Attach release artefact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ZIP="autopilotqr-${GITHUB_REF_NAME}.zip"
+          gh release create "$GITHUB_REF_NAME" "$ZIP" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Deployed to Azure by run ${GITHUB_RUN_ID}" \
+          || gh release upload "$GITHUB_REF_NAME" "$ZIP" \
+            --repo "$GITHUB_REPOSITORY" --clobber
